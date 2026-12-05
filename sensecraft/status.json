@@ -1,7 +1,7 @@
 {
   "mode": "daily",
   "display_name": "Prof. Hyunwoo Kim",
-  "date": "Sat, Dec 5",
+  "date": "Sun, Dec 6",
   "state": "setup",
   "status_label": "NO HOURS",
   "headline": "No Office Hours",
@@ -9,7 +9,7 @@
   "dot_hint": "closed",
   "dot_guidance": null,
   "next_label": "NEXT OFFICE DAY",
-  "next_available": "Dec 7\n09:30",
+  "next_available": "Tomorrow\n09:30",
   "current_until": "",
   "todays_hours": "No hours today",
   "away_days": [],
@@ -37,6 +37,6 @@
   "up_next_3_time": "",
   "up_next_3_title": "",
   "up_next_3_type": "",
-  "updated_at": "Dec 5, 00:49",
+  "updated_at": "Dec 6, 00:49",
   "source": "calendar"
 }
