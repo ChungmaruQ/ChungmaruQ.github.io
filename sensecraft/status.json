@@ -21,10 +21,11 @@
       "2026-12-07",
       "2026-12-08",
       "2026-12-09",
-      "2026-12-10",
-      "2026-12-11"
+      "2026-12-10"
     ],
-    "unknown_dates": []
+    "unknown_dates": [
+      "2026-12-11"
+    ]
   },
   "battery_level": "",
   "plan_label": "Today's Plan",
@@ -37,6 +38,6 @@
   "up_next_3_time": "",
   "up_next_3_title": "",
   "up_next_3_type": "",
-  "updated_at": "Dec 8, 00:49",
+  "updated_at": "Dec 8, 12:49",
   "source": "calendar"
 }
