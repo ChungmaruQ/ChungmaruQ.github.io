@@ -2,6 +2,7 @@ import { createRequire } from 'node:module';
 import { mkdir, readFile, rename } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { dotSpeech } from './e1002-dot-speech.mjs';
+import { absencePoster, loadAbsencePoster } from './e1002-absence.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
@@ -12,6 +13,13 @@ if (!['morning', 'evening', 'forecast-morning'].includes(mode) || !output) {
 
 const source = new URL(process.env.E1002_PAGE || 'https://chungmaruq.github.io/sensecraft/office-hours-live.html');
 const data = new URL('status.json', source);
+const timezone = 'Asia/Seoul';
+const now = new Date();
+const dayFormat = new Intl.DateTimeFormat('sv-SE', { timeZone: timezone });
+const statusDateFormat = new Intl.DateTimeFormat('en-US', {
+  timeZone: timezone, weekday: 'short', month: 'short', day: 'numeric'
+});
+let renderDay = dayFormat.format(now);
 const dot = await readFile(new URL('../sensecraft/office-v2-dot.png', import.meta.url));
 const evening = {
   mode: 'daily', display_name: 'Prof. Hyunwoo Kim', state: 'away',
@@ -22,11 +30,11 @@ const evening = {
 };
 let status = evening;
 let forecastKind;
+let forecast;
 if (mode === 'forecast-morning' ||
     (mode === 'evening' && (process.env.E1002_TOMORROW_FILE || process.env.E1002_TOMORROW_URL))) {
   const snapshot = process.env.E1002_TOMORROW_FILE;
   if (mode === 'forecast-morning' && !snapshot) throw new Error('Morning forecast requires a dated snapshot');
-  let forecast;
   if (snapshot) {
     forecast = JSON.parse(await readFile(snapshot, 'utf8'));
   } else {
@@ -37,9 +45,9 @@ if (mode === 'forecast-morning' ||
   const morningForecast = mode === 'forecast-morning';
   const imageDate = snapshot && output.match(morningForecast ? /(\d{4}-\d{2}-\d{2})\.png$/ : /(\d{4}-\d{2}-\d{2})-evening\.png$/);
   if (snapshot && !imageDate) throw new Error('Expected a dated image filename');
-  const day = imageDate ? Date.parse(imageDate[1] + 'T00:00:00+09:00') : Date.now();
-  const tomorrow = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' })
-    .format(new Date(day + (morningForecast ? 0 : 86400000)));
+  const day = imageDate ? Date.parse(imageDate[1] + 'T00:00:00+09:00') : now.getTime();
+  renderDay = dayFormat.format(day);
+  const tomorrow = dayFormat.format(day + (morningForecast ? 0 : 86400000));
   if (forecast.date !== tomorrow) throw new Error('Tomorrow forecast is missing or stale');
   forecastKind = forecast.kind;
   status = { ...evening, detail: ({
@@ -84,12 +92,11 @@ if (mode === 'forecast-morning' ||
     };
     if (!Object.hasOwn(variants, forecastKind)) throw new Error('No reliable morning forecast');
     const [state, status_label, headline, detail, planTitle] = variants[forecastKind];
-    const date = new Intl.DateTimeFormat('en-US', {
-      timeZone: 'Asia/Seoul', weekday: 'short', month: 'short', day: 'numeric'
-    }).format(new Date(day));
+    const date = statusDateFormat.format(day);
     status = {
       ...status, date, state, status_label, headline, detail,
       todays_hours: forecastKind === 'closed' ? '' : evening.todays_hours,
+      ...(forecastKind === 'away' || forecastKind === 'closed' ? { absence_reason: forecast.absence_reason } : {}),
       plan_label: forecastKind === 'away' ? 'URGENT MATTERS' : "Today's Plan",
       up_next_1_title: status.up_next_1_time ? status.up_next_1_title : planTitle,
       next_label: forecastKind === 'office' ? 'VISIT WINDOW' :
@@ -98,71 +105,81 @@ if (mode === 'forecast-morning' ||
     };
   }
 }
-if (mode === 'morning') {
-  const response = await fetch(data, { cache: 'no-store' });
+async function loadCurrentStatus(day) {
+  const response = await fetch(data, { cache: 'no-store', signal: AbortSignal.timeout(10000) });
   if (!response.ok) throw new Error(`Calendar feed HTTP ${response.status}`);
-  status = await response.json();
-  const today = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'Asia/Seoul', weekday: 'short', month: 'short', day: 'numeric'
-  }).format(new Date());
-  if (status.date !== today || !status.headline || status.source !== 'calendar') {
-    throw new Error('Calendar feed is not a current Seoul-date calendar status');
+  const current = await response.json();
+  const expected = statusDateFormat.format(new Date(day + 'T00:00:00+09:00'));
+  if (current.date !== expected || !current.headline || current.source !== 'calendar') {
+    throw new Error('Calendar feed is not for the rendered Seoul date');
   }
+  return current;
 }
+
+if (mode === 'morning') status = await loadCurrentStatus(renderDay);
+const current = mode === 'evening' ? await loadCurrentStatus(renderDay).catch(() => {
+  console.warn('Current calendar status unavailable for the evening frame');
+  return null;
+}) : status;
+const poster = absencePoster(current, renderDay, mode === 'evening' ? forecast : null, mode === 'evening');
 
 const browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || undefined });
 try {
   const page = await browser.newPage({ viewport: { width: 800, height: 480 }, deviceScaleFactor: 1 });
-  await page.route(url => url.pathname === data.pathname, route =>
-    route.fulfill({ json: status }));
-  source.searchParams.set('data', data.href);
-  await page.goto(source.href);
-  await page.waitForFunction(expected => document.querySelector('.headline')?.textContent === expected, status.headline);
-  await page.evaluate(() => document.fonts.ready);
-  if (!(await page.locator('.lab-qr').evaluate(img => img.complete && img.naturalWidth > 0))) {
-    throw new Error('Lab QR asset did not load');
+  if (poster) {
+    await loadAbsencePoster(page, poster);
+  } else {
+    await page.route(url => url.pathname === data.pathname, route =>
+      route.fulfill({ json: status }));
+    source.searchParams.set('data', data.href);
+    await page.goto(source.href);
+    await page.waitForFunction(expected => document.querySelector('.headline')?.textContent === expected, status.headline);
+    await page.evaluate(() => document.fonts.ready);
+    if (!(await page.locator('.lab-qr').evaluate(img => img.complete && img.naturalWidth > 0))) {
+      throw new Error('Lab QR asset did not load');
+    }
+    await page.addStyleTag({ content: 'html, body { font-family: Arial, "Noto Sans CJK KR", sans-serif; }' });
+    await page.evaluate(async data => {
+      await document.fonts.ready;
+      applyStatus(normalizeStatus(data));
+    }, status);
+    await page.addStyleTag({ content: `
+      .canvas::after { box-shadow: inset 0 0 0 2px var(--accent); }
+      .battery-gauge { display: none !important; }
+      .next.no-time { border-left: 0; }
+      .next.no-time .label, .next.no-time .next-label-bitmap, .next.no-time .next-time { display: none; }
+      .render-dot { position: absolute; left: 318px; top: 82px; width: 285px; height: 65px; display: flex; align-items: center; justify-content: flex-end; gap: 7px; pointer-events: none; }
+      .render-dot.is-right { left: 629px; width: 149px; }
+      .render-dot img { flex: none; width: 52px; height: 58px; object-fit: contain; }
+      .render-dot-speech { position: relative; max-width: 226px; padding: 5px 7px; border: 2px solid var(--accent); border-radius: 6px; background: #fff; color: #000; text-align: center; white-space: nowrap; font-size: 14px; font-weight: 700; line-height: 1.2; }
+      .render-dot.is-right .render-dot-speech { min-width: 0; white-space: normal; word-break: keep-all; padding-inline: 4px; }
+      .render-dot.is-right.is-evening { top: 90px; height: 116px; flex-direction: column; justify-content: flex-start; gap: 5px; }
+      .render-dot.is-right.is-evening .render-dot-speech { white-space: nowrap; font-size: 13px; padding-inline: 6px; }
+      .render-dot-speech::after { content: ''; position: absolute; right: -5px; top: calc(50% - 4px); width: 7px; height: 7px; border: solid var(--accent); border-width: 2px 2px 0 0; background: #fff; transform: rotate(45deg); }
+      .render-dot.is-right.is-evening .render-dot-speech::after { right: calc(50% - 4px); top: auto; bottom: -5px; border-width: 0 2px 2px 0; }
+    ` });
+    const speech = dotSpeech(status, mode, forecastKind);
+    const weekend = /^(Sat|Sun),\s/.test(status.date || '');
+    await page.evaluate(async ({ png, speech, weekend, evening }) => {
+      const next = document.querySelector('.next');
+      const hasTime = Boolean(next.querySelector('.next-time').textContent.trim());
+      next.classList.toggle('no-time', !hasTime);
+      const icon = new Image();
+      icon.alt = '';
+      icon.src = 'data:image/png;base64,' + png;
+      await icon.decode();
+      const note = document.createElement('div');
+      note.className = 'render-dot';
+      note.classList.toggle('is-right', weekend || !hasTime);
+      note.classList.toggle('is-evening', evening);
+      const bubble = document.createElement('span');
+      bubble.className = 'render-dot-speech';
+      bubble.textContent = speech;
+      if (speech) note.append(bubble);
+      note.append(icon);
+      document.querySelector('.canvas').append(note);
+    }, { png: dot.toString('base64'), speech, weekend, evening: mode === 'evening' });
   }
-  await page.addStyleTag({ content: 'html, body { font-family: Arial, "Noto Sans CJK KR", sans-serif; }' });
-  await page.evaluate(async data => {
-    await document.fonts.ready;
-    applyStatus(normalizeStatus(data));
-  }, status);
-  await page.addStyleTag({ content: `
-    .canvas::after { box-shadow: inset 0 0 0 2px var(--accent); }
-    .battery-gauge { display: none !important; }
-    .next.no-time { border-left: 0; }
-    .next.no-time .label, .next.no-time .next-label-bitmap, .next.no-time .next-time { display: none; }
-    .render-dot { position: absolute; left: 318px; top: 82px; width: 285px; height: 65px; display: flex; align-items: center; justify-content: flex-end; gap: 7px; pointer-events: none; }
-    .render-dot.is-right { left: 629px; width: 149px; }
-    .render-dot img { flex: none; width: 52px; height: 58px; object-fit: contain; }
-    .render-dot-speech { position: relative; max-width: 226px; padding: 5px 7px; border: 2px solid var(--accent); border-radius: 6px; background: #fff; color: #000; text-align: center; white-space: nowrap; font-size: 14px; font-weight: 700; line-height: 1.2; }
-    .render-dot.is-right .render-dot-speech { min-width: 0; white-space: normal; word-break: keep-all; padding-inline: 4px; }
-    .render-dot.is-right.is-evening { top: 90px; height: 116px; flex-direction: column; justify-content: flex-start; gap: 5px; }
-    .render-dot.is-right.is-evening .render-dot-speech { white-space: nowrap; font-size: 13px; padding-inline: 6px; }
-    .render-dot-speech::after { content: ''; position: absolute; right: -5px; top: calc(50% - 4px); width: 7px; height: 7px; border: solid var(--accent); border-width: 2px 2px 0 0; background: #fff; transform: rotate(45deg); }
-    .render-dot.is-right.is-evening .render-dot-speech::after { right: calc(50% - 4px); top: auto; bottom: -5px; border-width: 0 2px 2px 0; }
-  ` });
-  const speech = dotSpeech(status, mode, forecastKind);
-  const weekend = /^(Sat|Sun),\s/.test(status.date || '');
-  await page.evaluate(async ({ png, speech, weekend, evening }) => {
-    const next = document.querySelector('.next');
-    const hasTime = Boolean(next.querySelector('.next-time').textContent.trim());
-    next.classList.toggle('no-time', !hasTime);
-    const icon = new Image();
-    icon.alt = '';
-    icon.src = 'data:image/png;base64,' + png;
-    await icon.decode();
-    const note = document.createElement('div');
-    note.className = 'render-dot';
-    note.classList.toggle('is-right', weekend || !hasTime);
-    note.classList.toggle('is-evening', evening);
-    const bubble = document.createElement('span');
-    bubble.className = 'render-dot-speech';
-    bubble.textContent = speech;
-    if (speech) note.append(bubble);
-    note.append(icon);
-    document.querySelector('.canvas').append(note);
-  }, { png: dot.toString('base64'), speech, weekend, evening: mode === 'evening' });
   await mkdir(dirname(output), { recursive: true });
   await page.locator('.canvas').screenshot({ path: output + '.tmp', type: 'png' });
   await rename(output + '.tmp', output);

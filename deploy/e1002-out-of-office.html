@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <title>Out of Office</title>
+  <style>
+    :root { color: #141613; background: #fff; }
+    body { margin: 0; font-family: Arial, "Noto Sans CJK KR", "Apple SD Gothic Neo", sans-serif; }
+    .canvas { position: relative; width: 800px; height: 480px; overflow: hidden; background: #fff; }
+    .name, .date { position: absolute; top: 22px; font-size: 16px; font-weight: 700; line-height: 22px; }
+    .name { left: 32px; max-width: 240px; }
+    .date { right: 29px; }
+    .illustration { position: absolute; top: 62px; left: 304px; display: block; width: 496px; height: 418px; }
+    .notice {
+      box-sizing: border-box;
+      position: absolute;
+      top: 58px;
+      left: 32px;
+      width: 248px;
+      border-top: 2px solid;
+      padding-top: 38px;
+    }
+    .notice::before { content: ""; display: block; width: 29px; height: 4px; background: #bc2f20; }
+    h1 {
+      margin: 15px 0 0 -4px;
+      font: 700 67px/.98 Georgia, "Liberation Serif", serif;
+      letter-spacing: -2px;
+    }
+    .detail, .outlook { margin: 0; word-break: keep-all; overflow-wrap: anywhere; }
+    .detail { margin-top: 16px; font-size: 19px; line-height: 24px; font-weight: 700; }
+    .outlook { margin-top: 4px; margin-right: -12px; white-space: pre-line; font-size: 14px; line-height: 17px; }
+    .outlook:empty { display: none; }
+    .visitor {
+      box-sizing: border-box;
+      position: absolute;
+      top: 355px;
+      left: 32px;
+      width: 248px;
+      border-top: 1px solid;
+      padding-top: 12px;
+      display: grid;
+      grid-template-columns: 84px 1fr;
+      align-items: center;
+      column-gap: 13px;
+    }
+    .notice:has(.outlook:not(:empty)) + .visitor { top: 365px; }
+    .lab-qr { display: block; width: 84px; height: 84px; image-rendering: pixelated; }
+    .visitor p { margin: 0; font-size: 14px; line-height: 20px; }
+    .visitor .hours { white-space: nowrap; font-size: 12px; }
+    .visitor .urgent { margin-top: 10px; font-weight: 700; }
+  </style>
+</head>
+<body>
+  <main class="canvas">
+    <header>
+      <div class="name" data-field="name"></div>
+      <time class="date" data-field="date"></time>
+    </header>
+    <img class="illustration" alt="" aria-hidden="true">
+    <section class="notice">
+      <h1 lang="en">Out of<br>Office</h1>
+      <p class="detail" data-field="detail"></p>
+      <p class="outlook" data-field="outlook"></p>
+    </section>
+    <footer class="visitor">
+      <img class="lab-qr" alt="생약학연구실 QR 코드">
+      <div>
+        <p>정규 방문 시간</p>
+        <p class="hours">09:30–12:00 / 13:00–18:00</p>
+        <p class="urgent">긴급 문의 534호</p>
+        <p>생약학연구실</p>
+      </div>
+    </footer>
+  </main>
+</body>
+</html>
