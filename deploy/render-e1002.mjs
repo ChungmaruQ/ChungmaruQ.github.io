@@ -1,188 +1,237 @@
-import { createRequire } from 'node:module';
-import { mkdir, readFile, rename } from 'node:fs/promises';
-import { dirname } from 'node:path';
-import { dotSpeech } from './e1002-dot-speech.mjs';
-import { absencePoster, loadAbsencePoster } from './e1002-absence.mjs';
+import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 
-const require = createRequire(import.meta.url);
-const { chromium } = require('playwright');
-const [mode, output] = process.argv.slice(2);
-if (!['morning', 'evening', 'forecast-morning'].includes(mode) || !output) {
-  throw new Error('Usage: node deploy/render-e1002.mjs morning|evening|forecast-morning output.png');
-}
-
-const source = new URL(process.env.E1002_PAGE || 'https://chungmaruq.github.io/sensecraft/office-hours-live.html');
-const data = new URL('status.json', source);
+const run = promisify(execFile);
 const timezone = 'Asia/Seoul';
-const now = new Date();
 const dayFormat = new Intl.DateTimeFormat('sv-SE', { timeZone: timezone });
 const statusDateFormat = new Intl.DateTimeFormat('en-US', {
   timeZone: timezone, weekday: 'short', month: 'short', day: 'numeric'
 });
-let renderDay = dayFormat.format(now);
-const dot = await readFile(new URL('../sensecraft/office-v2-dot.png', import.meta.url));
-const evening = {
-  mode: 'daily', display_name: 'Prof. Hyunwoo Kim', state: 'away',
-  status_label: 'AFTER HOURS', headline: 'Out of Office',
-  detail: '오늘 방문은 마감됐습니다.',
-  todays_hours: '09:30-12:00 / 13:00-18:00',
-  plan_label: 'URGENT MATTERS', up_next_1_title: '긴급 문의는 534호로\n생약학연구실'
-};
-let status = evening;
-let forecastKind;
-let forecast;
-if (mode === 'forecast-morning' ||
-    (mode === 'evening' && (process.env.E1002_TOMORROW_FILE || process.env.E1002_TOMORROW_URL))) {
-  const snapshot = process.env.E1002_TOMORROW_FILE;
-  if (mode === 'forecast-morning' && !snapshot) throw new Error('Morning forecast requires a dated snapshot');
-  if (snapshot) {
-    forecast = JSON.parse(await readFile(snapshot, 'utf8'));
-  } else {
-    const response = await fetch(process.env.E1002_TOMORROW_URL, { cache: 'no-store' });
-    if (!response.ok) throw new Error(`Tomorrow feed HTTP ${response.status}`);
-    forecast = await response.json();
-  }
-  const morningForecast = mode === 'forecast-morning';
-  const imageDate = snapshot && output.match(morningForecast ? /(\d{4}-\d{2}-\d{2})\.png$/ : /(\d{4}-\d{2}-\d{2})-evening\.png$/);
-  if (snapshot && !imageDate) throw new Error('Expected a dated image filename');
-  const day = imageDate ? Date.parse(imageDate[1] + 'T00:00:00+09:00') : now.getTime();
-  renderDay = dayFormat.format(day);
-  const tomorrow = dayFormat.format(day + (morningForecast ? 0 : 86400000));
-  if (forecast.date !== tomorrow) throw new Error('Tomorrow forecast is missing or stale');
-  forecastKind = forecast.kind;
-  status = { ...evening, detail: ({
-    office: '내일 방문은 안내된 시간에 가능합니다.',
-    scheduled: '내일은 일정이 있어 방문 전 확인해 주세요.',
-    away: '내일은 외부 일정으로 자리를 비웁니다.',
-    closed: '내일은 방문 일정이 없습니다.'
-  })[forecast.kind] || evening.detail };
-  if (forecast.kind === 'scheduled') {
-    const labels = new Map([['busy', '일정'], ['meeting', '회의'], ['teaching', '수업'], ['away', '외출'], ['lunch', '점심']]);
-    const time = '(?:[01]\\d|2[0-3]):[0-5]\\d';
-    const range = new RegExp('^' + time + '-' + time + '$');
-    const agenda = (Array.isArray(forecast.agenda) ? forecast.agenda : [])
-      .filter(item => item && labels.has(item.type) && typeof item.time === 'string' && range.test(item.time))
-      .slice(0, 2);
-    if (agenda.length) {
-      status.plan_label = "Tomorrow's Plan";
-      status.detail = '내일 일정과 방문 가능 시간을 확인해 주세요.';
-      agenda.forEach((item, index) => {
-        const prefix = `up_next_${index + 1}`;
-        status[prefix + '_time'] = item.time;
-        status[prefix + '_title'] = labels.get(item.type);
-        status[prefix + '_type'] = item.type;
-      });
-    }
-    if (typeof forecast.visit_after === 'string' && new RegExp('^' + time + '$').test(forecast.visit_after)) {
-      status.next_label = 'TOMORROW';
-      status.next_available = forecast.visit_after;
-      if (morningForecast) status.dot_guidance = { kind: 'from', time: forecast.visit_after };
-    } else if (typeof forecast.visit_before === 'string' && new RegExp('^' + time + '$').test(forecast.visit_before)) {
-      status.next_label = 'TOMORROW UNTIL';
-      status.next_available = forecast.visit_before;
-      status.dot_guidance = { kind: 'before', time: forecast.visit_before };
-    }
-  }
-  if (morningForecast) {
-    const variants = {
-      office: ['available', 'CAMPUS DAY', 'Office Hours', '정규 방문 시간에 방문해 주세요.', '정규 방문 가능'],
-      scheduled: ['lunch', 'SCHEDULED', 'Limited Today', '아래 일정과 방문 가능 시간을 확인해 주세요.', '오늘은 일정이 있어요.'],
-      away: ['away', 'OFF CAMPUS', 'Out Today', '오늘은 외부 일정으로 자리를 비웁니다.', evening.up_next_1_title],
-      closed: ['setup', 'NO HOURS', 'No Office Hours', '평일에 다시 방문해 주세요.', '오늘 방문 일정 없음']
-    };
-    if (!Object.hasOwn(variants, forecastKind)) throw new Error('No reliable morning forecast');
-    const [state, status_label, headline, detail, planTitle] = variants[forecastKind];
-    const date = statusDateFormat.format(day);
-    status = {
-      ...status, date, state, status_label, headline, detail,
-      todays_hours: forecastKind === 'closed' ? '' : evening.todays_hours,
-      ...(forecastKind === 'away' || forecastKind === 'closed' ? { absence_reason: forecast.absence_reason } : {}),
-      plan_label: forecastKind === 'away' ? 'URGENT MATTERS' : "Today's Plan",
-      up_next_1_title: status.up_next_1_time ? status.up_next_1_title : planTitle,
-      next_label: forecastKind === 'office' ? 'VISIT WINDOW' :
-        status.dot_guidance?.kind === 'before' ? 'AVAILABLE UNTIL' : 'BEST AFTER',
-      next_available: forecastKind === 'office' ? evening.todays_hours : status.next_available || ''
-    };
-  }
+const weekdays = new Intl.DateTimeFormat('ko-KR', { timeZone: timezone, weekday: 'short' });
+const clock = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+const forecastKinds = new Set(['office', 'scheduled', 'away', 'closed']);
+const scheduleKeys = new Map([
+  ['teaching', 'teaching'], ['class', 'teaching'], ['meeting', 'meeting'], ['event', 'event']
+]);
+const poster = fileURLToPath(new URL('./e1002_photo_poster.py', import.meta.url));
+
+function dateTime(day) {
+  return Date.parse(day + 'T00:00:00+09:00');
 }
-async function loadCurrentStatus(day) {
-  const response = await fetch(data, { cache: 'no-store', signal: AbortSignal.timeout(10000) });
-  if (!response.ok) throw new Error(`Calendar feed HTTP ${response.status}`);
-  const current = await response.json();
-  const expected = statusDateFormat.format(new Date(day + 'T00:00:00+09:00'));
-  if (current.date !== expected || !current.headline || current.source !== 'calendar') {
+
+function labelDate(day) {
+  const month = Number(day.slice(5, 7));
+  const date = Number(day.slice(8, 10));
+  return `${month}월 ${date}일 (${weekdays.format(dateTime(day))})`;
+}
+
+async function fetchBytes(url, maxBytes, redirect = 'follow') {
+  const response = await fetch(url, {
+    cache: 'no-store', redirect, signal: AbortSignal.timeout(10000)
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const pieces = [];
+  let length = 0;
+  for await (const piece of response.body) {
+    length += piece.length;
+    if (length > maxBytes) throw new Error('Response exceeds allowed size');
+    pieces.push(piece);
+  }
+  return Buffer.concat(pieces);
+}
+
+async function fetchJson(url, maxBytes = 256 * 1024) {
+  return JSON.parse(await fetchBytes(url, maxBytes));
+}
+
+async function currentStatus(day) {
+  const source = new URL(
+    process.env.E1002_PAGE || 'https://chungmaruq.github.io/sensecraft/office-hours-live.html'
+  );
+  const status = await fetchJson(new URL('status.json', source));
+  if (!status || status.date !== statusDateFormat.format(dateTime(day)) ||
+      !status.headline || status.source !== 'calendar') {
     throw new Error('Calendar feed is not for the rendered Seoul date');
   }
-  return current;
+  return status;
 }
 
-if (mode === 'morning') status = await loadCurrentStatus(renderDay);
-const current = mode === 'evening' ? await loadCurrentStatus(renderDay).catch(() => {
-  console.warn('Current calendar status unavailable for the evening frame');
-  return null;
-}) : status;
-const poster = absencePoster(current, renderDay, mode === 'evening' ? forecast : null, mode === 'evening');
+async function datedForecast(day, mode) {
+  const path = process.env.E1002_TOMORROW_FILE;
+  const url = process.env.E1002_TOMORROW_URL;
+  if (!path && !url) return null;
+  const forecast = path ? JSON.parse(await readFile(path, 'utf8')) : await fetchJson(url);
+  const expected = dayFormat.format(dateTime(day) + (mode === 'evening' ? 86400000 : 0));
+  if (!forecast || forecast.date !== expected) throw new Error('Tomorrow forecast is missing or stale');
+  return forecast;
+}
 
-const browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || undefined });
-try {
-  const page = await browser.newPage({ viewport: { width: 800, height: 480 }, deviceScaleFactor: 1 });
-  if (poster) {
-    await loadAbsencePoster(page, poster);
-  } else {
-    await page.route(url => url.pathname === data.pathname, route =>
-      route.fulfill({ json: status }));
-    source.searchParams.set('data', data.href);
-    await page.goto(source.href);
-    await page.waitForFunction(expected => document.querySelector('.headline')?.textContent === expected, status.headline);
-    await page.evaluate(() => document.fonts.ready);
-    if (!(await page.locator('.lab-qr').evaluate(img => img.complete && img.naturalWidth > 0))) {
-      throw new Error('Lab QR asset did not load');
-    }
-    await page.addStyleTag({ content: 'html, body { font-family: Arial, "Noto Sans CJK KR", sans-serif; }' });
-    await page.evaluate(async data => {
-      await document.fonts.ready;
-      applyStatus(normalizeStatus(data));
-    }, status);
-    await page.addStyleTag({ content: `
-      .canvas::after { box-shadow: inset 0 0 0 2px var(--accent); }
-      .battery-gauge { display: none !important; }
-      .next.no-time { border-left: 0; }
-      .next.no-time .label, .next.no-time .next-label-bitmap, .next.no-time .next-time { display: none; }
-      .render-dot { position: absolute; left: 318px; top: 82px; width: 285px; height: 65px; display: flex; align-items: center; justify-content: flex-end; gap: 7px; pointer-events: none; }
-      .render-dot.is-right { left: 629px; width: 149px; }
-      .render-dot img { flex: none; width: 52px; height: 58px; object-fit: contain; }
-      .render-dot-speech { position: relative; max-width: 226px; padding: 5px 7px; border: 2px solid var(--accent); border-radius: 6px; background: #fff; color: #000; text-align: center; white-space: nowrap; font-size: 14px; font-weight: 700; line-height: 1.2; }
-      .render-dot.is-right .render-dot-speech { min-width: 0; white-space: normal; word-break: keep-all; padding-inline: 4px; }
-      .render-dot.is-right.is-evening { top: 90px; height: 116px; flex-direction: column; justify-content: flex-start; gap: 5px; }
-      .render-dot.is-right.is-evening .render-dot-speech { white-space: nowrap; font-size: 13px; padding-inline: 6px; }
-      .render-dot-speech::after { content: ''; position: absolute; right: -5px; top: calc(50% - 4px); width: 7px; height: 7px; border: solid var(--accent); border-width: 2px 2px 0 0; background: #fff; transform: rotate(45deg); }
-      .render-dot.is-right.is-evening .render-dot-speech::after { right: calc(50% - 4px); top: auto; bottom: -5px; border-width: 0 2px 2px 0; }
-    ` });
-    const speech = dotSpeech(status, mode, forecastKind);
-    const weekend = /^(Sat|Sun),\s/.test(status.date || '');
-    await page.evaluate(async ({ png, speech, weekend, evening }) => {
-      const next = document.querySelector('.next');
-      const hasTime = Boolean(next.querySelector('.next-time').textContent.trim());
-      next.classList.toggle('no-time', !hasTime);
-      const icon = new Image();
-      icon.alt = '';
-      icon.src = 'data:image/png;base64,' + png;
-      await icon.decode();
-      const note = document.createElement('div');
-      note.className = 'render-dot';
-      note.classList.toggle('is-right', weekend || !hasTime);
-      note.classList.toggle('is-evening', evening);
-      const bubble = document.createElement('span');
-      bubble.className = 'render-dot-speech';
-      bubble.textContent = speech;
-      if (speech) note.append(bubble);
-      note.append(icon);
-      document.querySelector('.canvas').append(note);
-    }, { png: dot.toString('base64'), speech, weekend, evening: mode === 'evening' });
+function publicState(status) {
+  if (!status) return 'unknown';
+  if (['weekend', 'holiday', 'closed'].includes(status.absence_reason) ||
+      status.status_label === 'NO HOURS' || status.state === 'closed' ||
+      status.detail === 'Holiday schedule.') return 'closed';
+  if (status.status_label === 'AFTER HOURS' || status.state === 'off_hours') return 'after_hours';
+  if (['offsite', 'leave', 'away'].includes(status.absence_reason) ||
+      ['offsite', 'leave', 'away', 'remote'].includes(status.state)) return 'away';
+  if (status.status_label === 'SCHEDULED' || status.headline === 'Limited Today') return 'scheduled';
+  if (status.status_label === 'CAMPUS DAY' || status.state === 'available') return 'office';
+  return 'unknown';
+}
+
+function scheduleKey(status) {
+  const types = Array.isArray(status.agenda) ? status.agenda.map(item => item?.type) :
+    [status.up_next_1_type, status.up_next_2_type].filter(Boolean);
+  const keys = new Set(types.map(type => scheduleKeys.get(type) || 'scheduled'));
+  if (keys.size === 1) return [...keys][0];
+  if (!keys.size) return scheduleKeys.get(status.dot_hint) || 'scheduled';
+  return 'scheduled';
+}
+
+function restrictedWindow(status) {
+  const guidance = status?.dot_guidance;
+  if (guidance?.kind === 'morning') return '오전에';
+  if (guidance && ['from', 'before'].includes(guidance.kind) && clock.test(guidance.time)) {
+    return `${guidance.time}${guidance.kind === 'from' ? ' 이후' : ' 이전'}`;
   }
-  await mkdir(dirname(output), { recursive: true });
-  await page.locator('.canvas').screenshot({ path: output + '.tmp', type: 'png' });
-  await rename(output + '.tmp', output);
-} finally {
-  await browser.close();
+  if (clock.test(status?.visit_after)) return `${status.visit_after} 이후`;
+  if (clock.test(status?.visit_before)) return `${status.visit_before} 이전`;
+  return '';
 }
+
+function posterCopy(state, status, day, forecast) {
+  if (state === 'office') return {
+    scene: 'office', title: ['Office', 'Hours'], notice: ['방문 시간에는', '가볍게 노크해 주세요.']
+  };
+  if (state === 'scheduled') {
+    const scene = scheduleKey(status);
+    const window = restrictedWindow(status);
+    const generic = {
+      teaching: '수업이 끝나는 시간을', meeting: '회의가 끝나는 시간을',
+      event: '행사가 끝나는 시간을', scheduled: '오늘 방문 가능 시간을'
+    };
+    return {
+      scene, title: ['Limited', 'Today'],
+      notice: window ? [`오늘 ${window}`, '방문해 주세요.'] : [generic[scene], '확인해 주세요.']
+    };
+  }
+  if (state === 'unknown') return {
+    scene: 'unknown', title: ['Check', 'Schedule'], notice: ['방문 전 일정을', '확인해 주세요.']
+  };
+
+  const title = ['Out of', 'Office'];
+  let scene = state;
+  let notice;
+  if (state === 'closed') {
+    const weekend = [0, 6].includes(new Date(day + 'T00:00:00Z').getUTCDay());
+    notice = ['오늘은 쉽니다.', weekend ? '평일에 다시 방문해 주세요.' : '방문 시간을 확인해 주세요.'];
+  } else if (state === 'away') {
+    scene = 'offsite';
+    notice = status?.absence_reason === 'offsite'
+      ? ['오늘은 외부 일정으로', '자리를 비웁니다.']
+      : ['오늘은 자리를 비웁니다.', '방문 전에 확인해 주세요.'];
+  } else {
+    notice = ['지금은 자리를 비웠습니다.', '다음 방문 시간을 확인해 주세요.'];
+  }
+  let outlook;
+  if (forecast?.kind === 'office') outlook = '내일은 정규 방문 시간에 방문 가능';
+  if (forecast?.kind === 'scheduled') {
+    const window = restrictedWindow(forecast);
+    outlook = window ? `내일 ${window} 방문 가능` : '내일 방문 전 일정을 확인해 주세요.';
+  }
+  if (['away', 'closed'].includes(forecast?.kind)) outlook = '내일은 방문이 어렵습니다.';
+  return { scene, title, notice, outlook };
+}
+
+function seasonFor(day) {
+  return ['winter', 'spring', 'summer', 'autumn'][Math.floor(Number(day.slice(5, 7)) % 12 / 3)];
+}
+
+async function checkedArt(day, slot, state) {
+  const base = new URL(process.env.E1002_PHOTO_ART_BASE_URL ||
+    'https://raw.githubusercontent.com/ChungmaruQ/ChungmaruQ.github.io/e1002-photo-art/art/');
+  const stem = `${day}-${slot}`;
+  const filename = stem + '.jpg';
+  const manifest = JSON.parse(await fetchBytes(new URL(stem + '.json', base), 8 * 1024, 'error'));
+  if (!manifest || manifest.version !== 1 || manifest.date !== day || manifest.slot !== slot ||
+      manifest.state !== state || manifest.season !== seasonFor(day) ||
+      !Number.isInteger(manifest.weather_code) || manifest.file !== filename ||
+      !/^[a-f0-9]{64}$/.test(manifest.sha256)) throw new Error('Photo manifest mismatch');
+  const bytes = await fetchBytes(new URL(filename, base), 2 * 1024 * 1024, 'error');
+  if (bytes.length < 4 || bytes.readUInt16BE(0) !== 0xffd8 ||
+      bytes.readUInt16BE(bytes.length - 2) !== 0xffd9 ||
+      createHash('sha256').update(bytes).digest('hex') !== manifest.sha256) {
+    throw new Error('Photo verification failed');
+  }
+  return bytes;
+}
+
+async function render(day, slot, state, card, output) {
+  const defaults = fileURLToPath(new URL(`./e1002-photo-defaults/${card.scene}.jpg`, import.meta.url));
+  await mkdir(dirname(output), { recursive: true });
+  const work = await mkdtemp(join(dirname(output), '.e1002-photo-'));
+  try {
+    const path = join(work, 'render.png');
+    const args = ['--date', labelDate(day), '--title', ...card.title, '--notice', ...card.notice];
+    if (card.outlook) args.push('--outlook', card.outlook);
+    const renderPhoto = photo => run(process.env.E1002_PYTHON || '/usr/bin/python3',
+      [poster, photo, path, ...args], { timeout: 60000 });
+    try {
+      const photo = join(work, 'verified.jpg');
+      await writeFile(photo, await checkedArt(day, slot, state));
+      await renderPhoto(photo);
+    } catch {
+      console.warn(`No usable generated photo for ${day} ${slot} ${state}; using the ${card.scene} default`);
+      await renderPhoto(defaults);
+    }
+    const png = await readFile(path);
+    if (png.length < 45 || png.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a' ||
+        png.subarray(12, 16).toString('ascii') !== 'IHDR' ||
+        png.readUInt32BE(16) !== 800 || png.readUInt32BE(20) !== 480 ||
+        png.subarray(-12).toString('hex') !== '0000000049454e44ae426082') {
+      throw new Error('Renderer did not produce a complete 800×480 PNG');
+    }
+    await rename(path, output);
+  } finally {
+    await rm(work, { recursive: true, force: true });
+  }
+}
+
+const [mode, output] = process.argv.slice(2);
+if (!['morning', 'evening', 'forecast-morning'].includes(mode) || !output) {
+  throw new Error('Usage: node deploy/render-e1002.mjs morning|evening|forecast-morning output.png');
+}
+const today = dayFormat.format(new Date());
+const evening = mode === 'evening';
+const slot = evening ? 'evening' : 'morning';
+const suffix = evening ? '-evening' : '';
+const imageDay = output.match(new RegExp(`(?:^|/)(\\d{4}-\\d{2}-\\d{2})${suffix}\\.png$`))?.[1];
+if (!imageDay && (mode === 'forecast-morning' || (evening && process.env.E1002_TOMORROW_FILE))) {
+  throw new Error('Expected a dated image filename');
+}
+const day = imageDay || today;
+if (!Number.isFinite(dateTime(day)) || dayFormat.format(dateTime(day)) !== day) {
+  throw new Error('Invalid render date');
+}
+if (mode === 'morning' && day !== today) throw new Error('Morning image must be dated today');
+
+let forecast;
+let current;
+if (mode !== 'morning') forecast = await datedForecast(day, mode);
+if (mode === 'forecast-morning' && (!forecast || !forecastKinds.has(forecast.kind))) {
+  throw new Error('No reliable morning forecast');
+}
+if (evening) {
+  current = await currentStatus(day).catch(() => null);
+} else if (day === today) {
+  current = await currentStatus(day);
+} else {
+  current = forecast;
+}
+const currentState = mode === 'forecast-morning' && day !== today ? forecast.kind : publicState(current);
+const state = evening && !['away', 'closed'].includes(currentState) ? 'after_hours' : currentState;
+await render(day, slot, state, posterCopy(state, current, day, evening ? forecast : null), output);

@@ -27,15 +27,13 @@ jobs:
     timeout-minutes: 10
     env:
       GH_TOKEN: ${{ github.token }}
-      PLAYWRIGHT_CHANNEL: chrome
+      E1002_PYTHON: /usr/bin/python3
     steps:
       - uses: actions/checkout@v4
-      - name: Install browser and Korean font
+      - name: Install photo renderer and fonts
         run: |
           sudo apt-get update
-          sudo apt-get install -y fonts-noto-cjk
-          npm install --no-save --package-lock=false playwright@1.56.1
-          google-chrome --version
+          sudo apt-get install -y --no-install-recommends python3-pil python3-numpy fonts-noto-cjk fonts-liberation
       - name: Render and publish today's image
         if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.image == 'morning')
         run: |
