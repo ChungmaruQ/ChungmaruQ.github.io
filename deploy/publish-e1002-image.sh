@@ -9,7 +9,19 @@ if ! gh api "repos/$repo/git/ref/heads/$branch" >/dev/null 2>&1; then
 fi
 path="repos/$repo/contents/$(basename "$file")"
 sha=$(gh api "$path?ref=$branch" --jq .sha 2>/dev/null || true)
-args=()
-if [[ -n "$sha" ]]; then args+=(-f "sha=$sha"); fi
-gh api -X PUT "$path" -f "branch=$branch" -f "message=Publish E1002 image" \
-  -f "content=$(base64 < "$file" | tr -d '\n')" "${args[@]}" >/dev/null
+python3 - "$file" "$branch" "$sha" <<'PYDATA' | gh api -X PUT "$path" --input - >/dev/null
+import base64
+import json
+import sys
+from pathlib import Path
+
+file, branch, previous = sys.argv[1:]
+payload = {
+    "branch": branch,
+    "message": "Publish E1002 image",
+    "content": base64.b64encode(Path(file).read_bytes()).decode("ascii"),
+}
+if previous:
+    payload["sha"] = previous
+json.dump(payload, sys.stdout)
+PYDATA
