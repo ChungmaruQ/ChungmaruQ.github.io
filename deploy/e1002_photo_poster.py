@@ -1,6 +1,7 @@
 """Render the E1002 photo card with precomposed one-bit type."""
 
 import argparse
+from datetime import date as Date
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
@@ -80,7 +81,16 @@ def _draw_binary_line(frame, position, text, font, threshold):
     frame.paste((0, 0, 0), bounds, mask.point([0] * threshold + [255] * (256 - threshold)))
 
 
-def render(photo, *, date, title, notice, outlook=None, faces=None):
+def regular_hours(image_date):
+    """Use the date printed on the Seoul frame, including evening outlooks."""
+    day = Date.fromisoformat(image_date) if isinstance(image_date, str) else image_date
+    if type(day) is not Date or (isinstance(image_date, str) and image_date != day.isoformat()):
+        raise ValueError("image_date must be a calendar date or YYYY-MM-DD.")
+    end = "16:00" if Date(2026, 12, 15) <= day <= Date(2027, 2, 28) else "18:00"
+    return f"09:30–12:00 / 13:00–{end}"
+
+
+def render(photo, *, date, image_date, title, notice, outlook=None, faces=None):
     """Return an 800×480 device PNG frame with room for the live battery badge."""
     if any(isinstance(lines, str) or len(lines) != 2 for lines in (title, notice)):
         raise ValueError("The title and notice each need two lines.")
@@ -90,7 +100,7 @@ def render(photo, *, date, title, notice, outlook=None, faces=None):
 
     faces = _preferred_faces(faces)
     name = "Prof. Hyunwoo Kim"
-    hours = "09:30–12:00 / 13:00–18:00"
+    hours = regular_hours(image_date)
     name_size, name_font = _fitting_font(faces, "latin", (name,), 17, 15, 162)
     hours_size, hours_font = _fitting_font(faces, "latin", (hours,), 16, 14, 231)
     title_size, heading = _fitting_font(faces, "serif", title, 67, 48, 233)
@@ -147,6 +157,7 @@ def main():
     parser.add_argument("source", type=Path)
     parser.add_argument("destination", type=Path)
     parser.add_argument("--date", required=True)
+    parser.add_argument("--image-date", required=True, metavar="YYYY-MM-DD")
     parser.add_argument("--title", required=True, nargs=2, metavar=("FIRST", "SECOND"))
     parser.add_argument("--notice", required=True, nargs=2, metavar=("FIRST", "SECOND"))
     parser.add_argument("--outlook", help="An optional third line of publicly displayable guidance.")
@@ -160,7 +171,7 @@ def main():
         faces[role] = (Path(path), int(raw_index))
     try:
         with Image.open(args.source) as photo:
-            render(photo, date=args.date, title=args.title, notice=args.notice,
+            render(photo, date=args.date, image_date=args.image_date, title=args.title, notice=args.notice,
                    outlook=args.outlook, faces=faces).save(
                 args.destination, format="PNG"
             )

@@ -176,7 +176,7 @@ async function render(day, slot, state, card, output) {
   const work = await mkdtemp(join(dirname(output), '.e1002-photo-'));
   try {
     const path = join(work, 'render.png');
-    const args = ['--date', labelDate(day), '--title', ...card.title, '--notice', ...card.notice];
+    const args = ['--date', labelDate(day), '--image-date', day, '--title', ...card.title, '--notice', ...card.notice];
     if (card.outlook) args.push('--outlook', card.outlook);
     const renderPhoto = photo => run(process.env.E1002_PYTHON || '/usr/bin/python3',
       [poster, photo, path, ...args], { timeout: 60000 });
