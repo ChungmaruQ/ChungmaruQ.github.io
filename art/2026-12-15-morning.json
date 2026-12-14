@@ -2,9 +2,9 @@
   "version": 1,
   "date": "2026-12-15",
   "slot": "morning",
-  "state": "office",
+  "state": "scheduled",
   "season": "winter",
   "weather_code": 3,
   "file": "2026-12-15-morning.jpg",
-  "sha256": "e03cc2b9f71c078eb496a818cb82e9cde73178c9f658a027a66bb33ae03670e2"
+  "sha256": "0f7570bebf37c128ae68154c48ed3ba88594fd82f3d114f8f6c2c32a1b4523f0"
 }
