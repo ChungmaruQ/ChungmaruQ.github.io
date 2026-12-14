@@ -1,1 +1,1 @@
-{"date":"2026-12-15","away_calendar":{"week_start":"2026-12-14","week_end":"2026-12-21","away_dates":[],"checked_dates":["2026-12-14","2026-12-15","2026-12-16","2026-12-17","2026-12-18"],"unknown_dates":[]},"kind":"office"}
+{"date":"2026-12-15","away_calendar":{"week_start":"2026-12-14","week_end":"2026-12-21","away_dates":[],"checked_dates":["2026-12-14","2026-12-15","2026-12-16","2026-12-17","2026-12-18"],"unknown_dates":[]},"kind":"scheduled","agenda":[{"time":"13:00-15:30","type":"meeting"}],"visit_after":"15:30"}
