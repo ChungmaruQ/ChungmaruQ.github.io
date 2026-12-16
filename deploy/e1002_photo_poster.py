@@ -1,6 +1,8 @@
 """Render the E1002 photo card with precomposed one-bit type."""
 
 import argparse
+from hashlib import sha256
+from io import BytesIO
 from datetime import date as Date
 from pathlib import Path
 
@@ -81,6 +83,21 @@ def _draw_binary_line(frame, position, text, font, threshold):
     frame.paste((0, 0, 0), bounds, mask.point([0] * threshold + [255] * (256 - threshold)))
 
 
+ABSENCE_ART = Path(__file__).with_name("e1002-art") / "absence-silkscreen.png"
+ABSENCE_SHA256 = "a932d7f415f3b94e79892aab8cb2093449f83ea8902668444ab297467e970d53"
+
+
+def _absence_background():
+    # This approved raster is already in the display palette. Do not quantize twice.
+    data = ABSENCE_ART.read_bytes()
+    if sha256(data).hexdigest() != ABSENCE_SHA256:
+        raise ValueError("Unexpected E1002 absence artwork.")
+    with Image.open(BytesIO(data)) as artwork:
+        if artwork.format != "PNG" or artwork.mode != "RGB" or artwork.size != FRAME_SIZE:
+            raise ValueError("Expected an 800x480 RGB absence PNG.")
+        return artwork.copy()
+
+
 def regular_hours(image_date):
     """Use the date printed on the Seoul frame, including evening outlooks."""
     day = Date.fromisoformat(image_date) if isinstance(image_date, str) else image_date
@@ -135,7 +152,7 @@ def render(photo, *, date, image_date, title, notice, outlook=None, faces=None):
         if (role, size) not in fonts:
             fonts[role, size] = _load_font(faces, role, size)
 
-    frame = convert(photo)
+    frame = _absence_background() if tuple(title) == ("Out of", "Office") else convert(photo)
     if frame.size != FRAME_SIZE or frame.mode != "RGB":
         raise ValueError("The photo converter must return an 800×480 RGB image.")
     draw = ImageDraw.Draw(frame)
