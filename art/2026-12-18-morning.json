@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "date": "2026-12-18",
+  "slot": "morning",
+  "state": "scheduled",
+  "season": "winter",
+  "weather_code": 2,
+  "file": "2026-12-18-morning.jpg",
+  "sha256": "8c4dd140e0c520b36a11edacaf9a5843c7846cbb3df4b1176b4bdb6a5a1dacb1"
+}
