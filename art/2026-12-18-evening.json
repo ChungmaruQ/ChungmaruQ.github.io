@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "date": "2026-12-18",
+  "slot": "evening",
+  "state": "after_hours",
+  "season": "winter",
+  "weather_code": 2,
+  "file": "2026-12-18-evening.jpg",
+  "sha256": "c1a6f98c95576bd9db44066765aa41b0b01bb64b9e9062e78a2dbc3396f03b02"
+}
