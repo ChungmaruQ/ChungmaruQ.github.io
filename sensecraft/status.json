@@ -7,12 +7,9 @@
   "headline": "Limited Today",
   "detail": "회의가 끝난 뒤 다시 방문해 주세요.",
   "dot_hint": "meeting",
-  "dot_guidance": {
-    "kind": "before",
-    "time": "15:00"
-  },
-  "next_label": "AVAILABLE UNTIL",
-  "next_available": "15:00",
+  "dot_guidance": null,
+  "next_label": "BEST AFTER",
+  "next_available": "13:00",
   "current_until": "",
   "todays_hours": "09:30-12:00 / 13:00-16:00",
   "away_days": [],
@@ -34,12 +31,12 @@
   "up_next_1_time": "10:30-12:00",
   "up_next_1_title": "Meeting",
   "up_next_1_type": "meeting",
-  "up_next_2_time": "15:00-16:00",
-  "up_next_2_title": "Meeting",
-  "up_next_2_type": "meeting",
+  "up_next_2_time": "",
+  "up_next_2_title": "",
+  "up_next_2_type": "",
   "up_next_3_time": "",
   "up_next_3_title": "",
   "up_next_3_type": "",
-  "updated_at": "Dec 30, 00:49",
+  "updated_at": "Dec 30, 12:49",
   "source": "calendar"
 }
